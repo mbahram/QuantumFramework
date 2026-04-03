@@ -679,3 +679,83 @@ QuantumOperator[ops : {Except[_QuantumOperator], ___}, opts___] /; AllTrue[ops, 
 
 QuantumOperator[SuperDagger[arg_], opts___] := QuantumOperator[arg, opts]["Dagger"]
 
+
+(* Ising model: H = Σᵢ cᵢᵢ Zᵢ + Σᵢ<ⱼ cᵢⱼ ZᵢZⱼ *)
+
+QuantumOperator[{"Ising", coefficientMatrix_List},
+    {parameter_Symbol, initialParameter_, finalParameter_},
+    order : (_ ? orderQ) : {1, 2}, opts___] := Module[{
+    qubitCount, couplingOrders, couplingTerms, individualTerms, hamiltonianMatrix
+},
+    qubitCount = Length[order];
+    couplingOrders = Subsequences[Range[qubitCount], {2}];
+    couplingTerms = QuantumTensorProduct[
+         QuantumOperator["PauliZ", {First[#]}],
+         QuantumOperator["PauliZ", {Last[#]}]]["OrderedMatrixRepresentation"] & /@ couplingOrders;
+    couplingTerms = Table[
+        If[ Max[couplingOrders[[i]]] < qubitCount,
+            KroneckerProduct[
+                couplingTerms[[i]],
+                IdentityMatrix[2 ^ (qubitCount - Max[couplingOrders[[i]]])]
+            ],
+            couplingTerms[[i]]
+          ],
+        {i, Length[couplingOrders]}
+    ];
+    couplingTerms = Total @
+        Table[With[{n = First[couplingOrders[[k]]],
+            m = Last[couplingOrders[[k]]]},
+           coefficientMatrix[[n, m]] couplingTerms[[k]]
+        ], {k, Length[couplingOrders]}
+    ];
+    individualTerms = QuantumTensorProduct[
+         QuantumOperator["PauliZ", {#}],
+         QuantumOperator[IdentityMatrix[2 ^ (qubitCount - 1)], Complement[Range[qubitCount], {#}]]
+    ]["OrderedMatrixRepresentation"] & /@ Range[qubitCount];
+    individualTerms = Total @ MapThread[Times, {Diagonal[coefficientMatrix], individualTerms}];
+    hamiltonianMatrix = individualTerms + couplingTerms;
+    QuantumOperator[hamiltonianMatrix, order, opts, "ParameterSpec" -> {parameter, initialParameter, finalParameter}]
+]
+
+
+(* Transverse-field Ising: H = Σᵢ cᵢᵢ Xᵢ + Σᵢ<ⱼ (cᵢⱼ+cⱼᵢ)/2 ZᵢZⱼ *)
+
+QuantumOperator[{"TransverseIsing", coefficientMatrix_List},
+    {parameter_Symbol, initialParameter_, finalParameter_},
+    order : (_ ? orderQ) : {1, 2}, opts___] := Module[{
+    qubitCount, couplingOrders, couplingTerms, individualTerms, hamiltonianMatrix
+},
+    qubitCount = Length[order];
+    couplingOrders = Subsequences[Range[qubitCount], {2}];
+    couplingTerms = QuantumTensorProduct[
+        QuantumOperator["PauliZ", {First[#]}],
+        QuantumOperator["PauliZ", {Last[#]}]]["OrderedMatrixRepresentation"] & /@ couplingOrders;
+    couplingTerms = Table[
+        If[ Max[couplingOrders[[i]]] < qubitCount,
+            KroneckerProduct[
+                couplingTerms[[i]],
+                IdentityMatrix[2^(qubitCount - Max[couplingOrders[[i]]])]
+            ],
+            couplingTerms[[i]]
+        ],
+        {i, Length[couplingOrders]}
+    ];
+    couplingTerms = Total @ Table[
+        With[{
+            n = First[couplingOrders[[k]]],
+            m = Last[couplingOrders[[k]]]
+        },
+           (coefficientMatrix[[n, m]] + coefficientMatrix[[m, n]]) couplingTerms[[k]] / 2
+       ],
+       {k, Length[couplingOrders]}
+    ];
+    individualTerms = QuantumTensorProduct[
+         QuantumOperator["PauliX", {#}],
+         QuantumOperator[
+            IdentityMatrix[2 ^ (qubitCount - 1)],
+            Complement[Range[qubitCount], {#}]]
+        ]["OrderedMatrixRepresentation"] & /@ Range[qubitCount];
+    individualTerms = Total @ MapThread[Times, {Diagonal[coefficientMatrix], individualTerms}];
+    hamiltonianMatrix = individualTerms + couplingTerms;
+    QuantumOperator[hamiltonianMatrix, order, opts, "ParameterSpec" -> {parameter, initialParameter, finalParameter}]
+]
